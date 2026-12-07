@@ -1,0 +1,2073 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PulseMeet — Secure P2P Group Video &amp; Audio Calls</title>
+
+  <!-- Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            obsidian: '#06070a',
+            surface: '#0e1117',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Core Libraries: PeerJS for WebRTC P2P Mesh & QRCodeJS for Instant Invites -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    body {
+      background-color: #06070a;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 15% -10%, rgba(56, 189, 248, 0.13), transparent),
+        radial-gradient(ellipse 65% 45% at 85% 5%, rgba(16, 185, 129, 0.1), transparent),
+        radial-gradient(ellipse 50% 50% at 50% 100%, rgba(139, 92, 246, 0.09), transparent);
+      background-attachment: fixed;
+      color: #f3f4f6;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .glass-panel {
+      background: rgba(17, 20, 28, 0.72);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow:
+        0 20px 40px -15px rgba(0, 0, 0, 0.65),
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .glass-card {
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .glass-card:hover {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.14);
+    }
+
+    .glass-input {
+      background: rgba(0, 0, 0, 0.38);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: #f9fafb;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .glass-input:focus {
+      outline: none;
+      border-color: rgba(56, 189, 248, 0.65);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+    }
+
+    /* Active speaker ring highlight */
+    .speaking-ring {
+      box-shadow: 0 0 0 2.5px #34d399, 0 0 24px rgba(52, 211, 153, 0.28);
+      border-color: rgba(52, 211, 153, 0.75) !important;
+    }
+
+    /* Mirror local camera video */
+    .mirrored {
+      transform: scaleX(-1);
+    }
+
+    /* QR container alignment */
+    #invite-qr-container img,
+    #invite-qr-container canvas {
+      border-radius: 10px;
+      display: block;
+      margin: 0 auto;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.26);
+    }
+
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .animate-live-pulse {
+      animation: livePulse 1.8s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-sky-200">
+
+  <!-- Toast Notification Stack -->
+  <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2.5rem)] pointer-events-none"></div>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 1: PRE-CALL LOBBY (CREATE OR JOIN ROOM)                          -->
+  <!-- ===================================================================== -->
+  <div id="view-lobby" class="flex-1 flex flex-col">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-30 border-b border-white/[0.07] bg-obsidian/75 backdrop-blur-xl">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400/20 to-emerald-400/20 border border-white/15 flex items-center justify-center shadow-inner">
+            <svg class="w-5 h-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-sm sm:text-base font-semibold tracking-tight text-white flex items-center gap-2">
+              PulseMeet
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-400/20">
+                P2P Encrypted
+              </span>
+            </h1>
+            <p class="text-[11px] text-slate-400 hidden sm:block">Multi-Party Video &amp; Audio Calls • 100% Local Storage</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <span id="lobby-network-badge" class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-live-pulse"></span>
+            <span>P2P Ready</span>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Lobby Main Content -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
+      <!-- Preview Sandbox Warning (if WebSockets blocked in iframe) -->
+      <div id="sandbox-notice" class="hidden mb-6 glass-panel rounded-2xl p-4 border-amber-400/30 bg-amber-500/10 text-amber-200 text-xs sm:text-sm leading-relaxed">
+        <strong class="font-semibold text-amber-100">Preview Sandbox Detected:</strong>
+        Outbound WebSockets (used by PeerJS to connect multiple devices) are restricted in this embedded preview. You can still test your camera, microphone, screen sharing, and local chat right here. Host this single <code class="font-mono text-amber-100">videocall.html</code> file on Firebase Hosting or GitHub Pages (HTTPS) to connect with friends across devices!
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        <!-- LEFT (7 cols): Camera & Audio Preview Card -->
+        <section class="lg:col-span-7 flex flex-col gap-5">
+          <div class="glass-panel rounded-3xl overflow-hidden">
+            <!-- Video Preview Container -->
+            <div class="relative aspect-video bg-[#040508] flex items-center justify-center overflow-hidden">
+              <video id="lobby-video" class="w-full h-full object-cover mirrored hidden" autoplay playsinline muted></video>
+
+              <!-- Camera Off / Idle Placeholder -->
+              <div id="lobby-cam-placeholder" class="flex flex-col items-center justify-center text-center p-6">
+                <div class="w-16 h-16 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center mb-3">
+                  <svg class="w-8 h-8 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                  </svg>
+                </div>
+                <p id="lobby-preview-status" class="text-sm font-medium text-white mb-1">Camera &amp; Mic Preview</p>
+                <p class="text-xs text-slate-400 max-w-xs mb-4">Enable your camera and microphone to check your video and audio levels before entering a call.</p>
+                <button id="btn-enable-preview" type="button"
+                  class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm transition-all shadow-lg shadow-sky-500/20">
+                  Enable Camera &amp; Mic
+                </button>
+              </div>
+
+              <!-- Live Mic Volume Meter Badge -->
+              <div id="lobby-mic-meter" class="hidden absolute top-3.5 left-3.5 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/10 flex items-center gap-2">
+                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                </svg>
+                <div class="w-16 h-1.5 bg-white/15 rounded-full overflow-hidden">
+                  <div id="lobby-mic-bar" class="h-full bg-emerald-400 w-0 transition-all duration-75"></div>
+                </div>
+              </div>
+
+              <!-- Quick Pre-call Mic / Cam Toggles -->
+              <div id="lobby-media-controls" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3">
+                <button id="btn-lobby-mic" type="button" title="Toggle Microphone"
+                  class="w-12 h-12 rounded-2xl bg-black/65 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-all shadow-lg">
+                  <!-- Icon injected via JS -->
+                </button>
+                <button id="btn-lobby-cam" type="button" title="Toggle Camera"
+                  class="w-12 h-12 rounded-2xl bg-black/65 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-all shadow-lg">
+                  <!-- Icon injected via JS -->
+                </button>
+              </div>
+            </div>
+
+            <!-- Device Selectors Footer -->
+            <div class="p-4 border-t border-white/[0.07] bg-black/25 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="select-camera" class="block text-[11px] text-slate-400 mb-1">Camera Source</label>
+                <select id="select-camera" class="glass-input w-full px-3 py-2 rounded-xl text-xs bg-[#0b0e14]">
+                  <option value="">Default Camera</option>
+                </select>
+              </div>
+              <div>
+                <label for="select-mic" class="block text-[11px] text-slate-400 mb-1">Microphone Source</label>
+                <select id="select-mic" class="glass-input w-full px-3 py-2 rounded-xl text-xs bg-[#0b0e14]">
+                  <option value="">Default Microphone</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Recent Rooms (Stored Locally in localStorage) -->
+          <div class="glass-panel rounded-3xl p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+                <svg class="w-4 h-4 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                Recent Sessions (Local)
+              </h3>
+              <button id="btn-clear-history" type="button"
+                class="text-xs text-slate-400 hover:text-red-400 transition-colors px-2 py-1 rounded-lg hover:bg-red-500/10">
+                Clear Local Data
+              </button>
+            </div>
+            <div id="recent-rooms-list" class="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT (5 cols): Create or Join Session Card -->
+        <section class="lg:col-span-5 glass-panel rounded-3xl p-5 sm:p-6 flex flex-col gap-5">
+          <!-- Display Name (Saved Locally) -->
+          <div>
+            <label for="input-display-name" class="block text-xs font-medium text-slate-300 mb-1.5">Your Display Name</label>
+            <input id="input-display-name" type="text" maxlength="28" placeholder="e.g. Alex Rivera"
+              class="glass-input w-full px-4 py-3 rounded-xl text-sm placeholder:text-slate-500" />
+          </div>
+
+          <!-- Mode Tabs: Join vs Create -->
+          <div class="grid grid-cols-2 bg-black/40 p-1 rounded-2xl border border-white/[0.08]">
+            <button id="tab-create-room" type="button"
+              class="py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/15 text-white shadow-sm transition-all">
+              Create Session
+            </button>
+            <button id="tab-join-room" type="button"
+              class="py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all">
+              Join Session
+            </button>
+          </div>
+
+          <!-- CREATE SESSION FORM -->
+          <form id="form-create-room" class="flex flex-col gap-4">
+            <div>
+              <label for="create-room-title" class="block text-xs text-slate-400 mb-1.5">Session Name (Optional)</label>
+              <input id="create-room-title" type="text" maxlength="40" placeholder="e.g. Weekend Catch-Up"
+                class="glass-input w-full px-4 py-2.5 rounded-xl text-sm placeholder:text-slate-500" />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label for="create-room-code" class="text-xs text-slate-400">Room Code</label>
+                  <button id="btn-random-code" type="button" class="text-[11px] text-sky-400 hover:text-sky-300 font-medium">Randomize</button>
+                </div>
+                <input id="create-room-code" type="text" required maxlength="8"
+                  class="glass-input w-full px-3.5 py-2.5 rounded-xl font-mono text-base font-bold tracking-[0.2em] uppercase text-center" />
+              </div>
+
+              <div>
+                <label for="create-room-pass" class="block text-xs text-slate-400 mb-1.5">Room Password</label>
+                <input id="create-room-pass" type="text" required maxlength="24" placeholder="Set a passcode"
+                  class="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm font-mono placeholder:font-sans placeholder:text-slate-500" />
+              </div>
+            </div>
+
+            <button id="btn-start-host" type="submit"
+              class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-sky-500 to-emerald-500 hover:from-sky-400 hover:to-emerald-400 text-slate-950 font-bold text-sm sm:text-base transition-all shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2 mt-1">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              Start Protected Session
+            </button>
+
+            <p class="text-[11px] text-slate-500 leading-relaxed">
+              You act as the encrypted P2P host. Only participants with both the exact <strong class="text-slate-300">Room Code</strong> and <strong class="text-slate-300">Password</strong> can join.
+            </p>
+          </form>
+
+          <!-- JOIN SESSION FORM -->
+          <form id="form-join-room" class="hidden flex-col gap-4">
+            <div>
+              <label for="join-room-code" class="block text-xs text-slate-400 mb-1.5">Room Code</label>
+              <input id="join-room-code" type="text" required maxlength="8" placeholder="Enter room code"
+                class="glass-input w-full px-4 py-3 rounded-xl font-mono text-lg font-bold tracking-[0.22em] uppercase text-center placeholder:tracking-normal placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:text-slate-500" />
+            </div>
+
+            <div>
+              <label for="join-room-pass" class="block text-xs text-slate-400 mb-1.5">Room Password</label>
+              <input id="join-room-pass" type="password" required maxlength="24" placeholder="Enter session password"
+                class="glass-input w-full px-4 py-3 rounded-xl text-sm placeholder:text-slate-500" />
+            </div>
+
+            <button id="btn-join-call" type="submit"
+              class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white font-bold text-sm sm:text-base transition-all shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 mt-1">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+              </svg>
+              Join Video Call
+            </button>
+
+            <p class="text-[11px] text-slate-500 leading-relaxed">
+              Your credentials are verified directly with the session host over WebRTC. Nothing is sent to a database.
+            </p>
+          </form>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 2: ACTIVE VIDEO CALL ROOM                                        -->
+  <!-- ===================================================================== -->
+  <div id="view-call" class="hidden h-screen flex flex-col overflow-hidden bg-obsidian">
+
+    <!-- Top Room Bar -->
+    <header class="shrink-0 h-14 px-4 sm:px-5 border-b border-white/[0.07] bg-obsidian/85 backdrop-blur-xl flex items-center justify-between gap-3 z-20">
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 text-[11px] font-medium shrink-0">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-live-pulse"></span>
+          <span id="call-timer" class="font-mono">00:00</span>
+        </span>
+        <div class="min-w-0">
+          <h2 id="call-room-title" class="text-sm font-semibold text-white truncate">Session</h2>
+        </div>
+        <span id="call-role-badge" class="hidden sm:inline-flex px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/[0.07] text-slate-300 border border-white/10">
+          HOST
+        </span>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <!-- Room Code Quick Pill -->
+        <button id="btn-open-invite" type="button"
+          class="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white flex items-center gap-2 transition-all">
+          <svg class="w-3.5 h-3.5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
+          </svg>
+          <span class="hidden sm:inline">Invite:</span>
+          <span id="call-code-badge" class="font-mono font-bold text-sky-300 tracking-wider">------</span>
+        </button>
+
+        <!-- Participant Count -->
+        <div class="px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07] text-xs font-mono text-slate-300 flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          <span id="call-participant-count">1</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Call Area: Dynamic Video Grid + Optional Slide-Over Chat Drawer -->
+    <div class="flex-1 flex min-h-0 relative overflow-hidden">
+      <!-- Responsive Video Grid -->
+      <main id="video-grid-wrapper" class="flex-1 p-3 sm:p-4 overflow-y-auto flex items-center justify-center">
+        <div id="video-grid" class="w-full h-full max-w-7xl mx-auto grid gap-3 sm:gap-4 place-items-center grid-cols-1">
+          <!-- Participant video tiles are dynamically injected here -->
+        </div>
+      </main>
+
+      <!-- In-Call Chat & Participants Sidebar -->
+      <aside id="chat-drawer" class="hidden w-full sm:w-80 lg:w-96 shrink-0 border-l border-white/[0.08] bg-surface/95 backdrop-blur-2xl flex flex-col absolute sm:relative inset-0 sm:inset-auto z-30">
+        <div class="h-13 px-4 py-3 border-b border-white/[0.07] flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <h3 class="text-sm font-semibold text-white">Session Chat</h3>
+            <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.07] text-slate-400">Saved Locally</span>
+          </div>
+          <button id="btn-close-chat" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="chat-messages" class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+          <p class="text-center text-xs text-slate-500 my-auto">Messages are end-to-end relayed and stored only in your browser.</p>
+        </div>
+
+        <form id="form-chat" class="p-3 border-t border-white/[0.07] bg-black/25 flex items-center gap-2">
+          <input id="input-chat-msg" type="text" maxlength="400" placeholder="Type a message..." autocomplete="off"
+            class="glass-input flex-1 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm placeholder:text-slate-500" />
+          <button type="submit"
+            class="p-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors shrink-0">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+            </svg>
+          </button>
+        </form>
+      </aside>
+    </div>
+
+    <!-- Bottom Floating Control Dock -->
+    <footer class="shrink-0 py-3 px-4 border-t border-white/[0.07] bg-obsidian/90 backdrop-blur-xl flex items-center justify-center z-20">
+      <div class="flex items-center gap-2.5 sm:gap-3.5">
+        <!-- Mic Toggle -->
+        <button id="btn-call-mic" type="button" title="Mute / Unmute Mic"
+          class="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 text-white flex items-center justify-center transition-all active:scale-95">
+        </button>
+
+        <!-- Camera Toggle -->
+        <button id="btn-call-cam" type="button" title="Turn Camera On / Off"
+          class="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 text-white flex items-center justify-center transition-all active:scale-95">
+        </button>
+
+        <!-- Screen Share Toggle -->
+        <button id="btn-call-screen" type="button" title="Share Screen"
+          class="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 text-white flex items-center justify-center transition-all active:scale-95">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+          </svg>
+        </button>
+
+        <!-- Chat Drawer Toggle -->
+        <button id="btn-call-chat" type="button" title="Toggle Chat"
+          class="relative w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 text-white flex items-center justify-center transition-all active:scale-95">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+          </svg>
+          <span id="chat-unread-badge" class="hidden absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-sky-500 text-slate-950 text-[10px] font-bold flex items-center justify-center">0</span>
+        </button>
+
+        <!-- Divider -->
+        <div class="w-px h-7 bg-white/10 mx-1"></div>
+
+        <!-- Leave Call -->
+        <button id="btn-leave-call" type="button"
+          class="px-5 h-12 sm:h-13 rounded-2xl bg-red-500 hover:bg-red-400 text-white font-semibold text-xs sm:text-sm transition-all shadow-lg shadow-red-500/25 flex items-center gap-2 active:scale-95">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16 8l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2M5 3a2 2 0 00-2 2v1c0 8.284 6.716 15 15 15h1a2 2 0 002-2v-3.28a1 1 0 00-.684-.948l-4.493-1.498a1 1 0 00-1.21.502l-1.13 2.257a11.042 11.042 0 01-5.516-5.517l2.257-1.128a1 1 0 00.502-1.21L9.228 3.683A1 1 0 008.279 3H5z" />
+          </svg>
+          <span class="hidden sm:inline">Leave</span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: INVITE PARTICIPANTS (CODE, PASSWORD & QR CODE)                 -->
+  <!-- ===================================================================== -->
+  <div id="modal-invite" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-panel rounded-3xl max-w-md w-full p-6 relative">
+      <button id="btn-close-invite" type="button" class="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+
+      <h3 class="text-lg font-semibold text-white mb-1">Invite to Session</h3>
+      <p class="text-xs text-slate-400 mb-5">Share the link or QR code along with the password below so others can join.</p>
+
+      <div class="flex justify-center mb-5">
+        <div class="bg-white p-3 rounded-2xl shadow-lg">
+          <div id="invite-qr-container" class="w-[152px] h-[152px] flex items-center justify-center"></div>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-3 mb-5">
+        <div class="flex items-center justify-between px-4 py-3 rounded-2xl bg-black/40 border border-white/10">
+          <div>
+            <span class="block text-[10px] uppercase tracking-wider text-slate-500">Room Code</span>
+            <span id="invite-code-text" class="font-mono text-lg font-bold tracking-[0.2em] text-white">------</span>
+          </div>
+          <button id="btn-copy-room-code" type="button" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-sky-300 transition-colors">
+            Copy
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between px-4 py-3 rounded-2xl bg-black/40 border border-white/10">
+          <div class="min-w-0">
+            <span class="block text-[10px] uppercase tracking-wider text-slate-500">Room Password</span>
+            <span id="invite-pass-text" class="font-mono text-base font-semibold text-emerald-300 truncate block">••••••</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="btn-toggle-pass-vis" type="button" class="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-xs text-slate-300 transition-colors">
+              Show
+            </button>
+            <button id="btn-copy-room-pass" type="button" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-emerald-300 transition-colors">
+              Copy
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-copy-invite-link" type="button"
+        class="w-full py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm transition-all flex items-center justify-center gap-2">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+        </svg>
+        Copy Invite Link
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- APPLICATION LOGIC                                                     -->
+  <!-- ===================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // ---------------------------------------------------------------------
+      // CONSTANTS & STORAGE KEYS (100% LOCAL)
+      // ---------------------------------------------------------------------
+      const HOST_PEER_PREFIX = 'pmeet-host-';
+      const STORAGE_PROFILE_KEY = 'pulsemeet_profile_v1';
+      const STORAGE_HISTORY_KEY = 'pulsemeet_history_v1';
+      const STORAGE_CHAT_PREFIX = 'pulsemeet_chat_';
+
+      // SVG Icons for Mic & Camera states
+      const ICONS = {
+        micOn: '<svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>',
+        micOff: '<svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9"><path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /><path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" /></svg>',
+        camOn: '<svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9"><path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>',
+        camOff: '<svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>'
+      };
+
+      // ---------------------------------------------------------------------
+      // GLOBAL STATE
+      // ---------------------------------------------------------------------
+      const state = {
+        wsAllowed: true,
+        inCall: false,
+        isHost: false,
+        roomCode: '',
+        roomPassword: '',
+        roomTitle: '',
+        displayName: '',
+        myPeerId: null,
+
+        // Media State
+        localStream: null,
+        screenStream: null,
+        micEnabled: true,
+        camEnabled: true,
+        isScreenSharing: false,
+
+        // WebRTC / PeerJS Mesh State
+        peer: null,
+        hostConn: null, // For guests: DataConnection to host
+        // For host: Map<peerId, { conn, name, micOn, camOn }>
+        hostClients: new Map(),
+        // Active media calls: Map<peerId, MediaConnection>
+        mediaCalls: new Map(),
+        // Remote participants UI & info: Map<peerId, { name, micOn, camOn, stream, tileEl, audioAnalyser }>
+        participants: new Map(),
+
+        // Audio Monitoring
+        audioCtx: null,
+        localAnalyser: null,
+        audioRafId: null,
+
+        // Call Timer & UI
+        callStartTime: 0,
+        timerInterval: null,
+        chatOpen: false,
+        unreadChatCount: 0,
+        passVisible: false,
+        clearHistoryPending: false,
+        clearHistoryTimer: null
+      };
+
+      // ---------------------------------------------------------------------
+      // DOM ELEMENTS
+      // ---------------------------------------------------------------------
+      const dom = {
+        toastContainer: document.getElementById('toast-container'),
+        viewLobby: document.getElementById('view-lobby'),
+        viewCall: document.getElementById('view-call'),
+
+        // Lobby
+        lobbyNetworkBadge: document.getElementById('lobby-network-badge'),
+        sandboxNotice: document.getElementById('sandbox-notice'),
+        lobbyVideo: document.getElementById('lobby-video'),
+        lobbyCamPlaceholder: document.getElementById('lobby-cam-placeholder'),
+        lobbyPreviewStatus: document.getElementById('lobby-preview-status'),
+        btnEnablePreview: document.getElementById('btn-enable-preview'),
+        lobbyMicMeter: document.getElementById('lobby-mic-meter'),
+        lobbyMicBar: document.getElementById('lobby-mic-bar'),
+        lobbyMediaControls: document.getElementById('lobby-media-controls'),
+        btnLobbyMic: document.getElementById('btn-lobby-mic'),
+        btnLobbyCam: document.getElementById('btn-lobby-cam'),
+        selectCamera: document.getElementById('select-camera'),
+        selectMic: document.getElementById('select-mic'),
+        recentRoomsList: document.getElementById('recent-rooms-list'),
+        btnClearHistory: document.getElementById('btn-clear-history'),
+
+        inputDisplayName: document.getElementById('input-display-name'),
+        tabCreateRoom: document.getElementById('tab-create-room'),
+        tabJoinRoom: document.getElementById('tab-join-room'),
+        formCreateRoom: document.getElementById('form-create-room'),
+        formJoinRoom: document.getElementById('form-join-room'),
+        createRoomTitle: document.getElementById('create-room-title'),
+        createRoomCode: document.getElementById('create-room-code'),
+        btnRandomCode: document.getElementById('btn-random-code'),
+        createRoomPass: document.getElementById('create-room-pass'),
+        btnStartHost: document.getElementById('btn-start-host'),
+        joinRoomCode: document.getElementById('join-room-code'),
+        joinRoomPass: document.getElementById('join-room-pass'),
+        btnJoinCall: document.getElementById('btn-join-call'),
+
+        // Call View
+        callTimer: document.getElementById('call-timer'),
+        callRoomTitle: document.getElementById('call-room-title'),
+        callRoleBadge: document.getElementById('call-role-badge'),
+        btnOpenInvite: document.getElementById('btn-open-invite'),
+        callCodeBadge: document.getElementById('call-code-badge'),
+        callParticipantCount: document.getElementById('call-participant-count'),
+        videoGrid: document.getElementById('video-grid'),
+
+        // Chat
+        chatDrawer: document.getElementById('chat-drawer'),
+        btnCloseChat: document.getElementById('btn-close-chat'),
+        chatMessages: document.getElementById('chat-messages'),
+        formChat: document.getElementById('form-chat'),
+        inputChatMsg: document.getElementById('input-chat-msg'),
+        chatUnreadBadge: document.getElementById('chat-unread-badge'),
+
+        // Call Dock Controls
+        btnCallMic: document.getElementById('btn-call-mic'),
+        btnCallCam: document.getElementById('btn-call-cam'),
+        btnCallScreen: document.getElementById('btn-call-screen'),
+        btnCallChat: document.getElementById('btn-call-chat'),
+        btnLeaveCall: document.getElementById('btn-leave-call'),
+
+        // Invite Modal
+        modalInvite: document.getElementById('modal-invite'),
+        btnCloseInvite: document.getElementById('btn-close-invite'),
+        inviteQrContainer: document.getElementById('invite-qr-container'),
+        inviteCodeText: document.getElementById('invite-code-text'),
+        invitePassText: document.getElementById('invite-pass-text'),
+        btnCopyRoomCode: document.getElementById('btn-copy-room-code'),
+        btnTogglePassVis: document.getElementById('btn-toggle-pass-vis'),
+        btnCopyRoomPass: document.getElementById('btn-copy-room-pass'),
+        btnCopyInviteLink: document.getElementById('btn-copy-invite-link')
+      };
+
+      // ---------------------------------------------------------------------
+      // UTILITIES: TOASTS, ESCAPING, CLIPBOARD, WEBSOCKET PRE-FLIGHT
+      // ---------------------------------------------------------------------
+      function showToast(message, type = 'info') {
+        const themes = {
+          info: 'border-sky-400/30 bg-slate-900/95 text-sky-100',
+          success: 'border-emerald-400/35 bg-slate-900/95 text-emerald-100',
+          warning: 'border-amber-400/35 bg-slate-900/95 text-amber-100',
+          error: 'border-red-400/35 bg-slate-900/95 text-red-100'
+        };
+        const dots = {
+          info: 'bg-sky-400',
+          success: 'bg-emerald-400',
+          warning: 'bg-amber-400',
+          error: 'bg-red-400'
+        };
+
+        const toast = document.createElement('div');
+        toast.className = `pointer-events-auto px-4 py-3 rounded-2xl border backdrop-blur-xl shadow-2xl text-xs sm:text-sm flex items-start gap-2.5 transition-all duration-300 opacity-0 -translate-y-2 ${themes[type] || themes.info}`;
+        toast.innerHTML = `
+          <span class="w-2 h-2 rounded-full mt-1.5 shrink-0 ${dots[type] || dots.info}"></span>
+          <span class="leading-snug">${escapeHtml(message)}</span>
+        `;
+        dom.toastContainer.appendChild(toast);
+
+        requestAnimationFrame(() => toast.classList.remove('opacity-0', '-translate-y-2'));
+        setTimeout(() => {
+          toast.classList.add('opacity-0', '-translate-y-2');
+          setTimeout(() => toast.remove(), 300);
+        }, 3800);
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, (m) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[m]));
+      }
+
+      function copyToClipboard(text) {
+        try {
+          const el = document.createElement('textarea');
+          el.value = text;
+          el.setAttribute('readonly', '');
+          el.style.position = 'fixed';
+          el.style.top = '-9999px';
+          document.body.appendChild(el);
+          el.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(el);
+          return ok;
+        } catch (err) {
+          console.error('Copy failed:', err);
+          return false;
+        }
+      }
+
+      function checkWebSocketSupport() {
+        try {
+          const ws = new WebSocket('wss://0.peerjs.com:443/peerjs');
+          ws.onopen = () => { try { ws.close(); } catch (_) {} };
+          ws.onerror = () => {};
+          try { ws.close(); } catch (_) {}
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function generateRoomCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let out = '';
+        for (let i = 0; i < 6; i++) {
+          out += chars[Math.floor(Math.random() * chars.length)];
+        }
+        return out;
+      }
+
+      function getInitials(name) {
+        const parts = (name || 'U').trim().split(/\s+/);
+        return parts.length >= 2
+          ? (parts[0][0] + parts[1][0]).toUpperCase()
+          : parts[0].slice(0, 2).toUpperCase();
+      }
+
+      // ---------------------------------------------------------------------
+      // LOCAL STORAGE MANAGEMENT (PROFILE, RECENT ROOMS, ROOM CHATS)
+      // ---------------------------------------------------------------------
+      function loadLocalProfile() {
+        try {
+          const raw = localStorage.getItem(STORAGE_PROFILE_KEY);
+          if (raw) {
+            const prof = JSON.parse(raw);
+            if (prof.displayName) {
+              dom.inputDisplayName.value = prof.displayName;
+            }
+          }
+        } catch (_) {}
+      }
+
+      function saveLocalProfile(name) {
+        try {
+          localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify({ displayName: name }));
+        } catch (_) {}
+      }
+
+      function loadRecentRooms() {
+        try {
+          const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
+          const list = raw ? JSON.parse(raw) : [];
+          return Array.isArray(list) ? list : [];
+        } catch (_) {
+          return [];
+        }
+      }
+
+      function saveRecentRoom(code, title, role) {
+        try {
+          let list = loadRecentRooms().filter((r) => r.code !== code);
+          list.unshift({
+            code,
+            title: title || `Room ${code}`,
+            role,
+            lastJoined: Date.now()
+          });
+          list = list.slice(0, 10);
+          localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(list));
+          renderRecentRooms();
+        } catch (_) {}
+      }
+
+      function renderRecentRooms() {
+        const list = loadRecentRooms();
+        if (list.length === 0) {
+          dom.recentRoomsList.innerHTML = `
+            <p class="text-xs text-slate-500 text-center py-5">No recent sessions stored on this device.</p>
+          `;
+          return;
+        }
+
+        dom.recentRoomsList.innerHTML = '';
+        list.forEach((item) => {
+          const dateStr = new Date(item.lastJoined).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+          const row = document.createElement('div');
+          row.className = 'glass-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3';
+          row.innerHTML = `
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="font-mono text-xs font-bold text-sky-300 tracking-wider">${escapeHtml(item.code)}</span>
+                <span class="text-xs font-medium text-white truncate">${escapeHtml(item.title)}</span>
+              </div>
+              <p class="text-[11px] text-slate-500">${item.role === 'host' ? 'Hosted' : 'Joined'} • ${dateStr}</p>
+            </div>
+            <button type="button" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors shrink-0">
+              Fill
+            </button>
+          `;
+          row.querySelector('button').addEventListener('click', () => {
+            switchLobbyTab('join');
+            dom.joinRoomCode.value = item.code;
+            dom.joinRoomPass.focus();
+            showToast(`Loaded Room ${item.code}. Enter password to join.`, 'info');
+          });
+          dom.recentRoomsList.appendChild(row);
+        });
+      }
+
+      function loadRoomChatHistory(code) {
+        try {
+          const raw = localStorage.getItem(STORAGE_CHAT_PREFIX + code);
+          const msgs = raw ? JSON.parse(raw) : [];
+          return Array.isArray(msgs) ? msgs : [];
+        } catch (_) {
+          return [];
+        }
+      }
+
+      function saveRoomChatMessage(code, msgObj) {
+        try {
+          const msgs = loadRoomChatHistory(code);
+          msgs.push(msgObj);
+          // Keep last 100 messages locally per room
+          const trimmed = msgs.slice(-100);
+          localStorage.setItem(STORAGE_CHAT_PREFIX + code, JSON.stringify(trimmed));
+        } catch (_) {}
+      }
+
+      function clearAllLocalData() {
+        try {
+          localStorage.removeItem(STORAGE_PROFILE_KEY);
+          localStorage.removeItem(STORAGE_HISTORY_KEY);
+          Object.keys(localStorage).forEach((k) => {
+            if (k.startsWith(STORAGE_CHAT_PREFIX)) {
+              localStorage.removeItem(k);
+            }
+          });
+        } catch (_) {}
+        dom.inputDisplayName.value = '';
+        renderRecentRooms();
+        showToast('All local session history and chats cleared.', 'info');
+      }
+
+      // ---------------------------------------------------------------------
+      // LOCAL MEDIA (CAMERA, MICROPHONE, AUDIO LEVEL METER, SCREEN SHARE)
+      // ---------------------------------------------------------------------
+      async function enumerateMediaDevices() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const cams = devices.filter((d) => d.kind === 'videoinput');
+          const mics = devices.filter((d) => d.kind === 'audioinput');
+
+          const prevCam = dom.selectCamera.value;
+          const prevMic = dom.selectMic.value;
+
+          dom.selectCamera.innerHTML = cams.length
+            ? cams.map((c, i) => `<option value="${c.deviceId}">${escapeHtml(c.label || 'Camera ' + (i + 1))}</option>`).join('')
+            : '<option value="">No Camera Found</option>';
+
+          dom.selectMic.innerHTML = mics.length
+            ? mics.map((m, i) => `<option value="${m.deviceId}">${escapeHtml(m.label || 'Microphone ' + (i + 1))}</option>`).join('')
+            : '<option value="">No Microphone Found</option>';
+
+          if (prevCam) dom.selectCamera.value = prevCam;
+          if (prevMic) dom.selectMic.value = prevMic;
+        } catch (err) {
+          console.warn('Device enumeration warning:', err);
+        }
+      }
+
+      async function acquireLocalMedia() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Camera/Mic access requires HTTPS or localhost.', 'error');
+          return null;
+        }
+
+        const camId = dom.selectCamera.value;
+        const micId = dom.selectMic.value;
+
+        const videoConstraint = camId
+          ? { deviceId: { exact: camId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          : { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' };
+
+        const audioConstraint = micId
+          ? { deviceId: { exact: micId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+        // Stop old stream if re-acquiring
+        if (state.localStream) {
+          state.localStream.getTracks().forEach((t) => t.stop());
+        }
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: audioConstraint
+          });
+          state.localStream = stream;
+          state.micEnabled = true;
+          state.camEnabled = true;
+          setupLobbyPreview(stream);
+          await enumerateMediaDevices();
+          return stream;
+        } catch (err) {
+          // Fallback: try audio-only if camera failed
+          try {
+            const audioStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+            state.localStream = audioStream;
+            state.micEnabled = true;
+            state.camEnabled = false;
+            setupLobbyPreview(audioStream);
+            showToast('Camera unavailable — joined in Audio-Only mode.', 'warning');
+            return audioStream;
+          } catch (audioErr) {
+            console.error('Media permission denied:', audioErr);
+            showToast('Please allow camera and microphone permissions to join calls.', 'error');
+            return null;
+          }
+        }
+      }
+
+      function setupLobbyPreview(stream) {
+        const hasVideo = stream.getVideoTracks().length > 0 && state.camEnabled;
+        if (hasVideo) {
+          dom.lobbyVideo.srcObject = stream;
+          dom.lobbyVideo.classList.remove('hidden');
+          dom.lobbyCamPlaceholder.classList.add('hidden');
+        } else {
+          dom.lobbyVideo.classList.add('hidden');
+          dom.lobbyCamPlaceholder.classList.remove('hidden');
+          dom.lobbyPreviewStatus.textContent = 'Camera Off (Audio Ready)';
+          dom.btnEnablePreview.classList.add('hidden');
+        }
+
+        dom.lobbyMicMeter.classList.remove('hidden');
+        dom.lobbyMediaControls.classList.remove('hidden');
+        updateMediaToggleButtons();
+        startLocalAudioMonitor(stream);
+      }
+
+      function startLocalAudioMonitor(stream) {
+        if (!stream || stream.getAudioTracks().length === 0) return;
+        try {
+          if (!state.audioCtx) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            state.audioCtx = new AudioContextClass();
+          }
+          if (state.audioCtx.state === 'suspended') {
+            state.audioCtx.resume().catch(() => {});
+          }
+          const source = state.audioCtx.createMediaStreamSource(stream);
+          const analyser = state.audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          state.localAnalyser = analyser;
+
+          if (!state.audioRafId) {
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            const tick = () => {
+              // Monitor local mic
+              if (state.localAnalyser && state.micEnabled) {
+                state.localAnalyser.getByteFrequencyData(dataArray);
+                let sum = 0;
+                for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+                const avg = sum / dataArray.length;
+                const pct = Math.min(100, Math.round((avg / 65) * 100));
+                dom.lobbyMicBar.style.width = pct + '%';
+
+                const localTile = document.getElementById('tile-local');
+                if (localTile) {
+                  localTile.classList.toggle('speaking-ring', avg > 16);
+                }
+              } else {
+                dom.lobbyMicBar.style.width = '0%';
+                const localTile = document.getElementById('tile-local');
+                if (localTile) localTile.classList.remove('speaking-ring');
+              }
+
+              // Monitor remote participants' audio for active speaker ring
+              state.participants.forEach((p, peerId) => {
+                if (p.audioAnalyser && p.tileEl && p.micOn) {
+                  const buf = new Uint8Array(p.audioAnalyser.frequencyBinCount);
+                  p.audioAnalyser.getByteFrequencyData(buf);
+                  let s = 0;
+                  for (let i = 0; i < buf.length; i++) s += buf[i];
+                  const avg = s / buf.length;
+                  p.tileEl.classList.toggle('speaking-ring', avg > 14);
+                } else if (p.tileEl) {
+                  p.tileEl.classList.remove('speaking-ring');
+                }
+              });
+
+              state.audioRafId = requestAnimationFrame(tick);
+            };
+            state.audioRafId = requestAnimationFrame(tick);
+          }
+        } catch (err) {
+          console.warn('AudioContext monitor skipped:', err);
+        }
+      }
+
+      function toggleMicrophone() {
+        if (!state.localStream) return;
+        const audioTracks = state.localStream.getAudioTracks();
+        if (audioTracks.length === 0) {
+          showToast('No microphone track available.', 'warning');
+          return;
+        }
+        state.micEnabled = !state.micEnabled;
+        audioTracks.forEach((t) => { t.enabled = state.micEnabled; });
+        updateMediaToggleButtons();
+        updateLocalTileStatus();
+        broadcastMyMediaStatus();
+      }
+
+      function toggleCamera() {
+        if (!state.localStream) return;
+        const videoTracks = state.localStream.getVideoTracks();
+        if (videoTracks.length === 0) {
+          showToast('No camera track available.', 'warning');
+          return;
+        }
+        state.camEnabled = !state.camEnabled;
+        videoTracks.forEach((t) => { t.enabled = state.camEnabled; });
+
+        if (!state.inCall) {
+          dom.lobbyVideo.classList.toggle('hidden', !state.camEnabled);
+          dom.lobbyCamPlaceholder.classList.toggle('hidden', state.camEnabled);
+          dom.lobbyPreviewStatus.textContent = state.camEnabled ? 'Camera Ready' : 'Camera Turned Off';
+          dom.btnEnablePreview.classList.add('hidden');
+        }
+
+        updateMediaToggleButtons();
+        updateLocalTileStatus();
+        broadcastMyMediaStatus();
+      }
+
+      function updateMediaToggleButtons() {
+        const micActiveClass = 'w-12 h-12 rounded-2xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white flex items-center justify-center transition-all active:scale-95';
+        const mutedClass = 'w-12 h-12 rounded-2xl bg-red-500/25 hover:bg-red-500/35 border border-red-400/40 text-red-200 flex items-center justify-center transition-all active:scale-95';
+
+        dom.btnLobbyMic.innerHTML = state.micEnabled ? ICONS.micOn : ICONS.micOff;
+        dom.btnLobbyMic.className = state.micEnabled ? micActiveClass : mutedClass;
+
+        dom.btnLobbyCam.innerHTML = state.camEnabled ? ICONS.camOn : ICONS.camOff;
+        dom.btnLobbyCam.className = state.camEnabled ? micActiveClass : mutedClass;
+
+        dom.btnCallMic.innerHTML = state.micEnabled ? ICONS.micOn : ICONS.micOff;
+        dom.btnCallMic.className = state.micEnabled ? micActiveClass : mutedClass;
+
+        dom.btnCallCam.innerHTML = state.camEnabled ? ICONS.camOn : ICONS.camOff;
+        dom.btnCallCam.className = state.camEnabled ? micActiveClass : mutedClass;
+      }
+
+      async function toggleScreenShare() {
+        if (!state.inCall) return;
+
+        if (state.isScreenSharing) {
+          stopScreenShare();
+          return;
+        }
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+          showToast('Screen sharing is not supported on this browser.', 'warning');
+          return;
+        }
+
+        try {
+          const screenStream = await navigator.mediaDevices.getDisplayMedia({
+            video: { cursor: 'always' },
+            audio: false
+          });
+          const screenTrack = screenStream.getVideoTracks()[0];
+          state.screenStream = screenStream;
+          state.isScreenSharing = true;
+
+          // Replace video track across all active peer calls
+          replaceOutgoingVideoTrack(screenTrack);
+
+          // Update local tile video
+          const localVideoEl = document.querySelector('#tile-local video');
+          if (localVideoEl) {
+            localVideoEl.srcObject = screenStream;
+            localVideoEl.classList.remove('mirrored');
+            localVideoEl.classList.remove('hidden');
+          }
+          const localAvatar = document.querySelector('#tile-local .avatar-fallback');
+          if (localAvatar) localAvatar.classList.add('hidden');
+
+          dom.btnCallScreen.className = 'w-12 h-12 rounded-2xl bg-sky-500 text-slate-950 border border-sky-300 flex items-center justify-center transition-all active:scale-95 shadow-lg shadow-sky-500/30';
+          showToast('Screen sharing started.', 'success');
+
+          screenTrack.onended = () => {
+            stopScreenShare();
+          };
+        } catch (err) {
+          if (err.name !== 'NotAllowedError') {
+            console.error('Screen share error:', err);
+            showToast('Could not start screen sharing.', 'error');
+          }
+        }
+      }
+
+      function stopScreenShare() {
+        if (!state.isScreenSharing) return;
+        state.isScreenSharing = false;
+
+        if (state.screenStream) {
+          state.screenStream.getTracks().forEach((t) => t.stop());
+          state.screenStream = null;
+        }
+
+        // Revert to camera track
+        const camTrack = state.localStream ? state.localStream.getVideoTracks()[0] : null;
+        if (camTrack) {
+          replaceOutgoingVideoTrack(camTrack);
+        }
+
+        const localVideoEl = document.querySelector('#tile-local video');
+        if (localVideoEl && state.localStream) {
+          localVideoEl.srcObject = state.localStream;
+          localVideoEl.classList.add('mirrored');
+        }
+        updateLocalTileStatus();
+
+        dom.btnCallScreen.className = 'w-12 h-12 rounded-2xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-white flex items-center justify-center transition-all active:scale-95';
+        showToast('Screen sharing stopped.', 'info');
+      }
+
+      function replaceOutgoingVideoTrack(newTrack) {
+        state.mediaCalls.forEach((call) => {
+          const pc = call.peerConnection;
+          if (!pc) return;
+          const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+          if (sender) {
+            sender.replaceTrack(newTrack).catch((e) => console.warn('replaceTrack failed:', e));
+          }
+        });
+      }
+
+      // ---------------------------------------------------------------------
+      // VIDEO GRID & PARTICIPANT TILE MANAGEMENT
+      // ---------------------------------------------------------------------
+      function updateVideoGridLayout() {
+        const count = dom.videoGrid.children.length;
+        dom.callParticipantCount.textContent = count.toString();
+
+        // Adaptive responsive grid columns
+        let colsClass = 'grid-cols-1';
+        if (count === 1) {
+          colsClass = 'grid-cols-1 max-w-4xl';
+        } else if (count === 2) {
+          colsClass = 'grid-cols-1 md:grid-cols-2 max-w-6xl';
+        } else if (count <= 4) {
+          colsClass = 'grid-cols-1 sm:grid-cols-2 max-w-6xl';
+        } else if (count <= 6) {
+          colsClass = 'grid-cols-2 lg:grid-cols-3 max-w-7xl';
+        } else {
+          colsClass = 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 max-w-7xl';
+        }
+
+        dom.videoGrid.className = `w-full h-full mx-auto grid gap-3 sm:gap-4 place-items-center ${colsClass}`;
+      }
+
+      function createParticipantTile(id, name, isLocal, stream, micOn = true, camOn = true) {
+        const existing = document.getElementById('tile-' + id);
+        if (existing) existing.remove();
+
+        const tile = document.createElement('div');
+        tile.id = 'tile-' + id;
+        tile.className = 'relative w-full h-full min-h-[200px] max-h-[75vh] aspect-video rounded-3xl overflow-hidden bg-[#0c1018] border border-white/10 shadow-2xl flex items-center justify-center transition-all duration-200';
+
+        const video = document.createElement('video');
+        video.autoplay = true;
+        video.playsInline = true;
+        if (isLocal) {
+          video.muted = true;
+          video.className = 'w-full h-full object-cover mirrored';
+        } else {
+          video.className = 'w-full h-full object-cover';
+        }
+
+        if (stream) {
+          video.srcObject = stream;
+        }
+        const hasActiveVideo = stream && stream.getVideoTracks().length > 0 && camOn;
+        if (!hasActiveVideo) {
+          video.classList.add('hidden');
+        }
+
+        // Avatar fallback when camera is off
+        const avatarDiv = document.createElement('div');
+        avatarDiv.className = `avatar-fallback flex flex-col items-center justify-center gap-3 ${hasActiveVideo ? 'hidden' : ''}`;
+        avatarDiv.innerHTML = `
+          <div class="w-20 h-20 rounded-full bg-gradient-to-br from-sky-500/30 to-indigo-500/30 border border-white/15 flex items-center justify-center text-2xl font-bold text-white shadow-inner">
+            ${escapeHtml(getInitials(name))}
+          </div>
+          <span class="text-xs text-slate-400">Camera Off</span>
+        `;
+
+        // Bottom Name & Status Pill
+        const badge = document.createElement('div');
+        badge.className = 'absolute bottom-3 left-3 right-3 flex items-center justify-between pointer-events-none';
+        badge.innerHTML = `
+          <div class="px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-md border border-white/10 flex items-center gap-2 max-w-[80%]">
+            <span class="tile-name text-xs font-medium text-white truncate">${escapeHtml(name)}${isLocal ? ' (You)' : ''}</span>
+          </div>
+          <div class="tile-mic-indicator ${micOn ? 'hidden' : ''} w-7 h-7 rounded-xl bg-red-500/80 backdrop-blur-md text-white flex items-center justify-center shadow">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+            </svg>
+          </div>
+        `;
+
+        tile.appendChild(video);
+        tile.appendChild(avatarDiv);
+        tile.appendChild(badge);
+        dom.videoGrid.appendChild(tile);
+
+        updateVideoGridLayout();
+        return tile;
+      }
+
+      function updateLocalTileStatus() {
+        const tile = document.getElementById('tile-local');
+        if (!tile) return;
+        const video = tile.querySelector('video');
+        const avatar = tile.querySelector('.avatar-fallback');
+        const micInd = tile.querySelector('.tile-mic-indicator');
+
+        const showVideo = state.isScreenSharing || (state.localStream && state.localStream.getVideoTracks().length > 0 && state.camEnabled);
+        video.classList.toggle('hidden', !showVideo);
+        avatar.classList.toggle('hidden', showVideo);
+        micInd.classList.toggle('hidden', state.micEnabled);
+      }
+
+      function updateRemoteTileStatus(peerId, micOn, camOn) {
+        const p = state.participants.get(peerId);
+        if (!p) return;
+        p.micOn = micOn;
+        p.camOn = camOn;
+
+        if (!p.tileEl) return;
+        const video = p.tileEl.querySelector('video');
+        const avatar = p.tileEl.querySelector('.avatar-fallback');
+        const micInd = p.tileEl.querySelector('.tile-mic-indicator');
+
+        const showVideo = p.stream && p.stream.getVideoTracks().length > 0 && camOn;
+        video.classList.toggle('hidden', !showVideo);
+        avatar.classList.toggle('hidden', showVideo);
+        micInd.classList.toggle('hidden', micOn);
+      }
+
+      function attachRemoteAudioAnalyser(peerId, stream) {
+        if (!stream || stream.getAudioTracks().length === 0) return;
+        try {
+          if (!state.audioCtx) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            state.audioCtx = new AudioContextClass();
+          }
+          const src = state.audioCtx.createMediaStreamSource(stream);
+          const analyser = state.audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          const p = state.participants.get(peerId);
+          if (p) p.audioAnalyser = analyser;
+        } catch (_) {}
+      }
+
+      function removeRemoteParticipant(peerId) {
+        const p = state.participants.get(peerId);
+        if (p) {
+          if (p.tileEl) p.tileEl.remove();
+          showToast(`${p.name} left the session.`, 'info');
+          state.participants.delete(peerId);
+        }
+
+        const call = state.mediaCalls.get(peerId);
+        if (call) {
+          try { call.close(); } catch (_) {}
+          state.mediaCalls.delete(peerId);
+        }
+
+        if (state.isHost && state.hostClients.has(peerId)) {
+          state.hostClients.delete(peerId);
+          broadcastFromHost({ type: 'peer-left', peerId }, peerId);
+        }
+
+        updateVideoGridLayout();
+      }
+
+      // ---------------------------------------------------------------------
+      // PEERJS HOST & GUEST SIGNALING + MESH CALLS
+      // ---------------------------------------------------------------------
+      function getActiveOutgoingStream() {
+        if (state.isScreenSharing && state.screenStream) {
+          const combined = new MediaStream();
+          state.screenStream.getVideoTracks().forEach((t) => combined.addTrack(t));
+          if (state.localStream) {
+            state.localStream.getAudioTracks().forEach((t) => combined.addTrack(t));
+          }
+          return combined;
+        }
+        return state.localStream;
+      }
+
+      function attachMediaCallHandlers(call, remotePeerId, fallbackName = 'Participant') {
+        state.mediaCalls.set(remotePeerId, call);
+
+        call.on('stream', (remoteStream) => {
+          let p = state.participants.get(remotePeerId);
+          if (!p) {
+            p = { name: fallbackName, micOn: true, camOn: true, stream: remoteStream, tileEl: null, audioAnalyser: null };
+            state.participants.set(remotePeerId, p);
+          } else {
+            p.stream = remoteStream;
+          }
+
+          if (!p.tileEl) {
+            p.tileEl = createParticipantTile(remotePeerId, p.name, false, remoteStream, p.micOn, p.camOn);
+          } else {
+            const video = p.tileEl.querySelector('video');
+            video.srcObject = remoteStream;
+            updateRemoteTileStatus(remotePeerId, p.micOn, p.camOn);
+          }
+          attachRemoteAudioAnalyser(remotePeerId, remoteStream);
+        });
+
+        call.on('close', () => {
+          removeRemoteParticipant(remotePeerId);
+        });
+
+        call.on('error', (err) => {
+          console.warn('MediaCall error:', err);
+          removeRemoteParticipant(remotePeerId);
+        });
+      }
+
+      // --- HOST FLOW ---
+      async function startAsHost(e) {
+        e.preventDefault();
+        const name = dom.inputDisplayName.value.trim() || 'Host';
+        const code = dom.createRoomCode.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const password = dom.createRoomPass.value.trim();
+        const title = dom.createRoomTitle.value.trim() || `Room ${code}`;
+
+        if (code.length < 4) {
+          showToast('Room Code must be at least 4 alphanumeric characters.', 'warning');
+          return;
+        }
+        if (!password) {
+          showToast('Please set a Room Password.', 'warning');
+          return;
+        }
+
+        saveLocalProfile(name);
+        dom.btnStartHost.disabled = true;
+        dom.btnStartHost.textContent = 'Starting Session...';
+
+        if (!state.localStream) {
+          const stream = await acquireLocalMedia();
+          if (!stream) {
+            resetLobbyButtons();
+            return;
+          }
+        }
+
+        state.isHost = true;
+        state.displayName = name;
+        state.roomCode = code;
+        state.roomPassword = password;
+        state.roomTitle = title;
+
+        // If sandbox blocks WebSockets, enter Local Preview Call Mode cleanly
+        if (!state.wsAllowed || typeof Peer === 'undefined') {
+          enterCallView();
+          showToast('Entered Local Preview Call Mode (WebSockets blocked in sandbox).', 'info');
+          return;
+        }
+
+        const hostPeerId = HOST_PEER_PREFIX + code;
+        let peer;
+        try {
+          peer = new Peer(hostPeerId, { debug: 1 });
+        } catch (err) {
+          console.error('Peer creation failed:', err);
+          enterCallView();
+          return;
+        }
+
+        state.peer = peer;
+
+        peer.on('open', (id) => {
+          state.myPeerId = id;
+          enterCallView();
+          showToast(`Session ${code} is live! Share the code & password to invite others.`, 'success');
+        });
+
+        // Handle incoming DataConnections (Authentication, Chat, Media Status)
+        peer.on('connection', (conn) => {
+          let authenticated = false;
+
+          conn.on('data', (msg) => {
+            if (!msg || typeof msg !== 'object') return;
+
+            if (msg.type === 'auth') {
+              if (msg.password !== state.roomPassword) {
+                conn.send({ type: 'auth-error', message: 'Incorrect room password.' });
+                setTimeout(() => conn.close(), 300);
+                return;
+              }
+
+              authenticated = true;
+              const guestId = conn.peer;
+              const guestName = (msg.name || 'Guest').slice(0, 28);
+
+              // Build list of current participants (Host + existing Guests)
+              const existingList = [
+                { peerId: state.myPeerId, name: state.displayName, micOn: state.micEnabled, camOn: state.camEnabled }
+              ];
+              state.hostClients.forEach((client, cid) => {
+                existingList.push({ peerId: cid, name: client.name, micOn: client.micOn, camOn: client.camOn });
+              });
+
+              state.hostClients.set(guestId, {
+                conn,
+                name: guestName,
+                micOn: msg.micOn !== false,
+                camOn: msg.camOn !== false
+              });
+
+              // Pre-register participant metadata
+              state.participants.set(guestId, {
+                name: guestName,
+                micOn: msg.micOn !== false,
+                camOn: msg.camOn !== false,
+                stream: null,
+                tileEl: null,
+                audioAnalyser: null
+              });
+
+              // Confirm auth and send peer roster
+              conn.send({
+                type: 'auth-ok',
+                roomTitle: state.roomTitle,
+                participants: existingList
+              });
+
+              // Notify all other guests
+              broadcastFromHost({
+                type: 'peer-joined',
+                peer: { peerId: guestId, name: guestName, micOn: msg.micOn !== false, camOn: msg.camOn !== false }
+              }, guestId);
+
+              showToast(`${guestName} joined the call.`, 'success');
+              return;
+            }
+
+            if (!authenticated) return;
+
+            if (msg.type === 'chat') {
+              const chatEntry = {
+                sender: state.hostClients.get(conn.peer)?.name || 'Guest',
+                text: String(msg.text || '').slice(0, 400),
+                time: Date.now()
+              };
+              appendChatMessage(chatEntry, false);
+              saveRoomChatMessage(state.roomCode, chatEntry);
+              broadcastFromHost({ type: 'chat', payload: chatEntry }, conn.peer);
+            } else if (msg.type === 'media-status') {
+              const client = state.hostClients.get(conn.peer);
+              if (client) {
+                client.micOn = !!msg.micOn;
+                client.camOn = !!msg.camOn;
+              }
+              updateRemoteTileStatus(conn.peer, !!msg.micOn, !!msg.camOn);
+              broadcastFromHost({
+                type: 'media-status',
+                peerId: conn.peer,
+                micOn: !!msg.micOn,
+                camOn: !!msg.camOn
+              }, conn.peer);
+            }
+          });
+
+          conn.on('close', () => {
+            if (authenticated) {
+              removeRemoteParticipant(conn.peer);
+            }
+          });
+        });
+
+        // Answer incoming WebRTC media calls from authenticated guests
+        peer.on('call', (call) => {
+          if (!state.hostClients.has(call.peer)) {
+            call.close();
+            return;
+          }
+          const guestInfo = state.hostClients.get(call.peer);
+          call.answer(getActiveOutgoingStream());
+          attachMediaCallHandlers(call, call.peer, guestInfo.name);
+        });
+
+        peer.on('error', (err) => {
+          console.error('Host peer error:', err);
+          if (err.type === 'unavailable-id') {
+            showToast(`Room Code ${code} is already active. Try another code or join it instead.`, 'error');
+            cleanupPeerAndLeave(false);
+          } else {
+            showToast('Network error on host connection.', 'error');
+          }
+          resetLobbyButtons();
+        });
+      }
+
+      function broadcastFromHost(payload, excludePeerId = null) {
+        state.hostClients.forEach((client, pid) => {
+          if (pid !== excludePeerId && client.conn && client.conn.open) {
+            try { client.conn.send(payload); } catch (_) {}
+          }
+        });
+      }
+
+      // --- GUEST FLOW ---
+      async function joinAsGuest(e) {
+        e.preventDefault();
+        const name = dom.inputDisplayName.value.trim() || 'Guest';
+        const code = dom.joinRoomCode.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const password = dom.joinRoomPass.value.trim();
+
+        if (code.length < 4 || !password) {
+          showToast('Enter both the Room Code and Password.', 'warning');
+          return;
+        }
+
+        if (!state.wsAllowed || typeof Peer === 'undefined') {
+          showToast('Joining remote rooms requires hosting this file over HTTPS (WebSockets are blocked in sandbox).', 'warning');
+          return;
+        }
+
+        saveLocalProfile(name);
+        dom.btnJoinCall.disabled = true;
+        dom.btnJoinCall.textContent = 'Verifying Password...';
+
+        if (!state.localStream) {
+          const stream = await acquireLocalMedia();
+          if (!stream) {
+            resetLobbyButtons();
+            return;
+          }
+        }
+
+        state.isHost = false;
+        state.displayName = name;
+        state.roomCode = code;
+        state.roomPassword = password;
+
+        const peer = new Peer({ debug: 1 });
+        state.peer = peer;
+
+        peer.on('open', (myId) => {
+          state.myPeerId = myId;
+          const hostPeerId = HOST_PEER_PREFIX + code;
+          const conn = peer.connect(hostPeerId, { reliable: true });
+          state.hostConn = conn;
+
+          const authTimeout = setTimeout(() => {
+            if (!state.inCall) {
+              showToast(`Could not reach Room ${code}. Check that the host is active.`, 'error');
+              cleanupPeerAndLeave(false);
+              resetLobbyButtons();
+            }
+          }, 9000);
+
+          conn.on('open', () => {
+            conn.send({
+              type: 'auth',
+              password: state.roomPassword,
+              name: state.displayName,
+              micOn: state.micEnabled,
+              camOn: state.camEnabled
+            });
+          });
+
+          conn.on('data', (msg) => {
+            if (!msg || typeof msg !== 'object') return;
+
+            if (msg.type === 'auth-error') {
+              clearTimeout(authTimeout);
+              showToast(msg.message || 'Authentication failed.', 'error');
+              cleanupPeerAndLeave(false);
+              resetLobbyButtons();
+              return;
+            }
+
+            if (msg.type === 'auth-ok') {
+              clearTimeout(authTimeout);
+              state.roomTitle = msg.roomTitle || `Room ${code}`;
+              enterCallView();
+              showToast(`Joined ${state.roomTitle}!`, 'success');
+
+              // Call every existing participant in the mesh (Host + other Guests)
+              const roster = Array.isArray(msg.participants) ? msg.participants : [];
+              roster.forEach((pInfo) => {
+                if (pInfo.peerId === state.myPeerId) return;
+                state.participants.set(pInfo.peerId, {
+                  name: pInfo.name,
+                  micOn: pInfo.micOn !== false,
+                  camOn: pInfo.camOn !== false,
+                  stream: null,
+                  tileEl: null,
+                  audioAnalyser: null
+                });
+                const outgoingCall = state.peer.call(pInfo.peerId, getActiveOutgoingStream());
+                if (outgoingCall) {
+                  attachMediaCallHandlers(outgoingCall, pInfo.peerId, pInfo.name);
+                }
+              });
+              return;
+            }
+
+            if (msg.type === 'peer-joined' && msg.peer) {
+              const pInfo = msg.peer;
+              if (pInfo.peerId !== state.myPeerId) {
+                state.participants.set(pInfo.peerId, {
+                  name: pInfo.name,
+                  micOn: pInfo.micOn !== false,
+                  camOn: pInfo.camOn !== false,
+                  stream: null,
+                  tileEl: null,
+                  audioAnalyser: null
+                });
+                showToast(`${pInfo.name} joined the call.`, 'info');
+              }
+            } else if (msg.type === 'peer-left') {
+              removeRemoteParticipant(msg.peerId);
+            } else if (msg.type === 'media-status') {
+              updateRemoteTileStatus(msg.peerId, !!msg.micOn, !!msg.camOn);
+            } else if (msg.type === 'chat' && msg.payload) {
+              appendChatMessage(msg.payload, false);
+              saveRoomChatMessage(state.roomCode, msg.payload);
+            }
+          });
+
+          conn.on('close', () => {
+            if (state.inCall) {
+              showToast('Host ended the session.', 'warning');
+              cleanupPeerAndLeave(true);
+            }
+          });
+        });
+
+        // Answer incoming WebRTC media calls from newer guests joining after us
+        peer.on('call', (call) => {
+          const pInfo = state.participants.get(call.peer);
+          call.answer(getActiveOutgoingStream());
+          attachMediaCallHandlers(call, call.peer, pInfo ? pInfo.name : 'Participant');
+        });
+
+        peer.on('error', (err) => {
+          console.error('Guest peer error:', err);
+          if (!state.inCall) {
+            showToast(`Session ${code} not found or unreachable.`, 'error');
+            cleanupPeerAndLeave(false);
+            resetLobbyButtons();
+          }
+        });
+      }
+
+      function broadcastMyMediaStatus() {
+        if (!state.inCall) return;
+        const payload = {
+          type: 'media-status',
+          peerId: state.myPeerId,
+          micOn: state.micEnabled,
+          camOn: state.camEnabled
+        };
+        if (state.isHost) {
+          broadcastFromHost(payload);
+        } else if (state.hostConn && state.hostConn.open) {
+          try { state.hostConn.send(payload); } catch (_) {}
+        }
+      }
+
+      // ---------------------------------------------------------------------
+      // ENTER / EXIT CALL VIEW & CHAT
+      // ---------------------------------------------------------------------
+      function enterCallView() {
+        state.inCall = true;
+        dom.viewLobby.classList.add('hidden');
+        dom.viewCall.classList.remove('hidden');
+
+        dom.callRoomTitle.textContent = state.roomTitle;
+        dom.callCodeBadge.textContent = state.roomCode;
+        dom.callRoleBadge.textContent = state.isHost ? 'HOST' : 'GUEST';
+
+        // Save to local recent sessions
+        saveRecentRoom(state.roomCode, state.roomTitle, state.isHost ? 'host' : 'guest');
+
+        // Render local tile
+        dom.videoGrid.innerHTML = '';
+        createParticipantTile('local', state.displayName, true, state.localStream, state.micEnabled, state.camEnabled);
+        updateMediaToggleButtons();
+
+        // Load locally saved chat history for this room
+        dom.chatMessages.innerHTML = '';
+        const history = loadRoomChatHistory(state.roomCode);
+        if (history.length === 0) {
+          dom.chatMessages.innerHTML = '<p class="empty-chat-msg text-center text-xs text-slate-500 my-auto">Messages are end-to-end relayed and stored only in your browser.</p>';
+        } else {
+          history.forEach((m) => appendChatMessage(m, m.sender === state.displayName, true));
+        }
+
+        // Start call duration timer
+        state.callStartTime = Date.now();
+        dom.callTimer.textContent = '00:00';
+        clearInterval(state.timerInterval);
+        state.timerInterval = setInterval(() => {
+          const secs = Math.floor((Date.now() - state.callStartTime) / 1000);
+          const mins = Math.floor(secs / 60).toString().padStart(2, '0');
+          const rem = (secs % 60).toString().padStart(2, '0');
+          dom.callTimer.textContent = `${mins}:${rem}`;
+        }, 1000);
+
+        resetLobbyButtons();
+      }
+
+      function cleanupPeerAndLeave(returnToLobby = true) {
+        if (state.isScreenSharing) {
+          stopScreenShare();
+        }
+
+        clearInterval(state.timerInterval);
+        state.inCall = false;
+
+        state.mediaCalls.forEach((c) => { try { c.close(); } catch (_) {} });
+        state.mediaCalls.clear();
+
+        state.hostClients.forEach((c) => { try { c.conn.close(); } catch (_) {} });
+        state.hostClients.clear();
+
+        if (state.hostConn) {
+          try { state.hostConn.close(); } catch (_) {}
+          state.hostConn = null;
+        }
+
+        if (state.peer) {
+          try { state.peer.destroy(); } catch (_) {}
+          state.peer = null;
+        }
+
+        state.participants.clear();
+        dom.videoGrid.innerHTML = '';
+        dom.modalInvite.classList.add('hidden');
+        dom.chatDrawer.classList.add('hidden');
+        state.chatOpen = false;
+        state.unreadChatCount = 0;
+        dom.chatUnreadBadge.classList.add('hidden');
+
+        if (returnToLobby) {
+          dom.viewCall.classList.add('hidden');
+          dom.viewLobby.classList.remove('hidden');
+          if (state.localStream) {
+            setupLobbyPreview(state.localStream);
+          }
+        }
+      }
+
+      function appendChatMessage(msgObj, isSelf, silent = false) {
+        const empty = dom.chatMessages.querySelector('.empty-chat-msg');
+        if (empty) empty.remove();
+
+        const timeStr = new Date(msgObj.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const wrapper = document.createElement('div');
+        wrapper.className = `flex flex-col ${isSelf ? 'items-end' : 'items-start'}`;
+        wrapper.innerHTML = `
+          <div class="flex items-center gap-1.5 mb-1 px-1">
+            <span class="text-[11px] font-medium ${isSelf ? 'text-sky-300' : 'text-slate-300'}">${escapeHtml(msgObj.sender)}</span>
+            <span class="text-[10px] text-slate-500 font-mono">${timeStr}</span>
+          </div>
+          <div class="max-w-[85%] px-3.5 py-2 rounded-2xl text-xs sm:text-sm leading-relaxed break-words ${
+            isSelf
+              ? 'bg-sky-500/20 border border-sky-400/30 text-sky-50 rounded-tr-sm'
+              : 'bg-white/[0.06] border border-white/10 text-slate-100 rounded-tl-sm'
+          }">
+            ${escapeHtml(msgObj.text)}
+          </div>
+        `;
+        dom.chatMessages.appendChild(wrapper);
+        dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+
+        if (!silent && !state.chatOpen && !isSelf) {
+          state.unreadChatCount++;
+          dom.chatUnreadBadge.textContent = state.unreadChatCount > 9 ? '9+' : state.unreadChatCount.toString();
+          dom.chatUnreadBadge.classList.remove('hidden');
+        }
+      }
+
+      function sendChatMessage(e) {
+        e.preventDefault();
+        const text = dom.inputChatMsg.value.trim();
+        if (!text || !state.inCall) return;
+
+        const msgObj = {
+          sender: state.displayName,
+          text,
+          time: Date.now()
+        };
+
+        appendChatMessage(msgObj, true);
+        saveRoomChatMessage(state.roomCode, msgObj);
+        dom.inputChatMsg.value = '';
+
+        if (state.isHost) {
+          broadcastFromHost({ type: 'chat', payload: msgObj });
+        } else if (state.hostConn && state.hostConn.open) {
+          try { state.hostConn.send({ type: 'chat', text }); } catch (_) {}
+        }
+      }
+
+      // ---------------------------------------------------------------------
+      // INVITE MODAL & QR CODE
+      // ---------------------------------------------------------------------
+      function buildInviteUrl() {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('room', state.roomCode);
+          return url.toString();
+        } catch (_) {
+          return `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+        }
+      }
+
+      function openInviteModal() {
+        dom.inviteCodeText.textContent = state.roomCode;
+        state.passVisible = false;
+        dom.invitePassText.textContent = '•'.repeat(Math.max(6, state.roomPassword.length));
+        dom.btnTogglePassVis.textContent = 'Show';
+
+        dom.inviteQrContainer.innerHTML = '';
+        if (typeof QRCode !== 'undefined') {
+          try {
+            new QRCode(dom.inviteQrContainer, {
+              text: buildInviteUrl(),
+              width: 152,
+              height: 152,
+              colorDark: '#06070a',
+              colorLight: '#ffffff',
+              correctLevel: QRCode.CorrectLevel.M
+            });
+          } catch (_) {}
+        }
+        dom.modalInvite.classList.remove('hidden');
+      }
+
+      // ---------------------------------------------------------------------
+      // LOBBY TABS & BUTTON RESET
+      // ---------------------------------------------------------------------
+      function switchLobbyTab(tab) {
+        const isCreate = tab === 'create';
+        dom.tabCreateRoom.className = isCreate
+          ? 'py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/15 text-white shadow-sm transition-all'
+          : 'py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all';
+        dom.tabJoinRoom.className = !isCreate
+          ? 'py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/15 text-white shadow-sm transition-all'
+          : 'py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all';
+
+        dom.formCreateRoom.classList.toggle('hidden', !isCreate);
+        dom.formCreateRoom.classList.toggle('flex', isCreate);
+        dom.formJoinRoom.classList.toggle('hidden', isCreate);
+        dom.formJoinRoom.classList.toggle('flex', !isCreate);
+      }
+
+      function resetLobbyButtons() {
+        dom.btnStartHost.disabled = false;
+        dom.btnStartHost.innerHTML = `
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+          Start Protected Session
+        `;
+        dom.btnJoinCall.disabled = false;
+        dom.btnJoinCall.innerHTML = `
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+          </svg>
+          Join Video Call
+        `;
+      }
+
+      // ---------------------------------------------------------------------
+      // EVENT LISTENERS
+      // ---------------------------------------------------------------------
+      dom.btnEnablePreview.addEventListener('click', acquireLocalMedia);
+      dom.btnLobbyMic.addEventListener('click', toggleMicrophone);
+      dom.btnLobbyCam.addEventListener('click', toggleCamera);
+      dom.selectCamera.addEventListener('change', () => { if (state.localStream) acquireLocalMedia(); });
+      dom.selectMic.addEventListener('change', () => { if (state.localStream) acquireLocalMedia(); });
+
+      dom.tabCreateRoom.addEventListener('click', () => switchLobbyTab('create'));
+      dom.tabJoinRoom.addEventListener('click', () => switchLobbyTab('join'));
+
+      dom.btnRandomCode.addEventListener('click', () => {
+        dom.createRoomCode.value = generateRoomCode();
+      });
+
+      dom.createRoomCode.addEventListener('input', (e) => {
+        e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      });
+      dom.joinRoomCode.addEventListener('input', (e) => {
+        e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      });
+
+      dom.formCreateRoom.addEventListener('submit', startAsHost);
+      dom.formJoinRoom.addEventListener('submit', joinAsGuest);
+
+      // Two-step safe Clear Local Data
+      dom.btnClearHistory.addEventListener('click', () => {
+        if (!state.clearHistoryPending) {
+          state.clearHistoryPending = true;
+          dom.btnClearHistory.textContent = 'Confirm Clear?';
+          dom.btnClearHistory.classList.add('text-red-400', 'bg-red-500/15');
+          state.clearHistoryTimer = setTimeout(() => {
+            state.clearHistoryPending = false;
+            dom.btnClearHistory.textContent = 'Clear Local Data';
+            dom.btnClearHistory.classList.remove('text-red-400', 'bg-red-500/15');
+          }, 3500);
+          return;
+        }
+        clearTimeout(state.clearHistoryTimer);
+        state.clearHistoryPending = false;
+        dom.btnClearHistory.textContent = 'Clear Local Data';
+        dom.btnClearHistory.classList.remove('text-red-400', 'bg-red-500/15');
+        clearAllLocalData();
+      });
+
+      // Call Controls
+      dom.btnCallMic.addEventListener('click', toggleMicrophone);
+      dom.btnCallCam.addEventListener('click', toggleCamera);
+      dom.btnCallScreen.addEventListener('click', toggleScreenShare);
+      dom.btnLeaveCall.addEventListener('click', () => {
+        cleanupPeerAndLeave(true);
+        showToast('You left the session.', 'info');
+      });
+
+      // Chat Drawer
+      dom.btnCallChat.addEventListener('click', () => {
+        state.chatOpen = !state.chatOpen;
+        dom.chatDrawer.classList.toggle('hidden', !state.chatOpen);
+        if (state.chatOpen) {
+          state.unreadChatCount = 0;
+          dom.chatUnreadBadge.classList.add('hidden');
+          dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+          dom.inputChatMsg.focus();
+        }
+      });
+
+      dom.btnCloseChat.addEventListener('click', () => {
+        state.chatOpen = false;
+        dom.chatDrawer.classList.add('hidden');
+      });
+
+      dom.formChat.addEventListener('submit', sendChatMessage);
+
+      // Invite Modal
+      dom.btnOpenInvite.addEventListener('click', openInviteModal);
+      dom.btnCloseInvite.addEventListener('click', () => dom.modalInvite.classList.add('hidden'));
+      dom.modalInvite.addEventListener('click', (e) => {
+        if (e.target === dom.modalInvite) dom.modalInvite.classList.add('hidden');
+      });
+
+      dom.btnTogglePassVis.addEventListener('click', () => {
+        state.passVisible = !state.passVisible;
+        dom.invitePassText.textContent = state.passVisible
+          ? state.roomPassword
+          : '•'.repeat(Math.max(6, state.roomPassword.length));
+        dom.btnTogglePassVis.textContent = state.passVisible ? 'Hide' : 'Show';
+      });
+
+      dom.btnCopyRoomCode.addEventListener('click', () => {
+        if (copyToClipboard(state.roomCode)) showToast('Room Code copied!', 'success');
+      });
+
+      dom.btnCopyRoomPass.addEventListener('click', () => {
+        if (copyToClipboard(state.roomPassword)) showToast('Room Password copied!', 'success');
+      });
+
+      dom.btnCopyInviteLink.addEventListener('click', () => {
+        if (copyToClipboard(buildInviteUrl())) showToast('Invite link copied to clipboard!', 'success');
+      });
+
+      // Clean up peer on tab close
+      window.addEventListener('beforeunload', () => {
+        if (state.peer) {
+          try { state.peer.destroy(); } catch (_) {}
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      // BOOTSTRAP
+      // ---------------------------------------------------------------------
+      function init() {
+        loadLocalProfile();
+        renderRecentRooms();
+        dom.createRoomCode.value = generateRoomCode();
+        updateMediaToggleButtons();
+
+        // Check WebSocket support (prevents SecurityError in sandboxed iframes)
+        state.wsAllowed = checkWebSocketSupport();
+        if (!state.wsAllowed) {
+          dom.sandboxNotice.classList.remove('hidden');
+          dom.lobbyNetworkBadge.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-400/25';
+          dom.lobbyNetworkBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Local Preview Mode</span>';
+        }
+
+        // Auto-fill Room Code if opened via invite link (?room=XXXXXX)
+        const params = new URLSearchParams(window.location.search);
+        const roomParam = params.get('room');
+        if (roomParam) {
+          switchLobbyTab('join');
+          dom.joinRoomCode.value = roomParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+          dom.joinRoomPass.focus();
+        }
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+      } else {
+        init();
+      }
+    })();
+  </script>
+</body>
+</html>
